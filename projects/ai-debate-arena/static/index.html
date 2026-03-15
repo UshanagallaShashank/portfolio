@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Debate Arena</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="arena">
+    <header class="arena-header">
+      <div class="logo">⚔️ AI Debate Arena</div>
+      <p class="tagline">Watch AI agents clash — multi-agent adversarial debate powered by Claude</p>
+    </header>
+
+    <!-- Setup Panel -->
+    <section id="setup-panel" class="panel">
+      <h2>Configure the Debate</h2>
+      <div class="form-grid">
+        <div class="full-width">
+          <label>Motion / Topic</label>
+          <input id="topic" type="text" placeholder="e.g. Artificial intelligence will do more harm than good" />
+        </div>
+        <div class="debater-config">
+          <h3>🟦 Debater FOR</h3>
+          <label>Name</label>
+          <input id="for-name" value="Alex" />
+          <label>Background</label>
+          <input id="for-background" value="policy analyst with 10 years of research experience" />
+          <label>Style</label>
+          <select id="for-style">
+            <option value="data-driven and methodical">Data-driven & methodical</option>
+            <option value="passionate and emotional">Passionate & emotional</option>
+            <option value="socratic and questioning">Socratic & questioning</option>
+            <option value="aggressive and confrontational">Aggressive & confrontational</option>
+            <option value="calm and philosophical">Calm & philosophical</option>
+          </select>
+        </div>
+        <div class="debater-config">
+          <h3>🟥 Debater AGAINST</h3>
+          <label>Name</label>
+          <input id="against-name" value="Jordan" />
+          <label>Background</label>
+          <input id="against-background" value="philosopher and ethicist who questions conventional wisdom" />
+          <label>Style</label>
+          <select id="against-style">
+            <option value="passionate and emotional">Passionate & emotional</option>
+            <option value="data-driven and methodical">Data-driven & methodical</option>
+            <option value="socratic and questioning">Socratic & questioning</option>
+            <option value="aggressive and confrontational">Aggressive & confrontational</option>
+            <option value="calm and philosophical">Calm & philosophical</option>
+          </select>
+        </div>
+      </div>
+      <button id="start-btn" class="btn-primary" onclick="startDebate()">⚔️ Start Debate</button>
+    </section>
+
+    <!-- Debate Stage -->
+    <section id="debate-stage" class="panel hidden">
+      <div class="stage-header">
+        <div class="motion-display">
+          <span class="motion-label">MOTION</span>
+          <span id="motion-text"></span>
+        </div>
+        <div class="scoreboard">
+          <div class="score-card" id="for-score-card">
+            <div class="score-name" id="score-for-name">Alex (FOR)</div>
+            <div class="score-value" id="score-for">—</div>
+          </div>
+          <div class="vs-badge">VS</div>
+          <div class="score-card" id="against-score-card">
+            <div class="score-name" id="score-against-name">Jordan (AGAINST)</div>
+            <div class="score-value" id="score-against">—</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="round-indicator">
+        <div class="round-step" id="step-opening">Opening</div>
+        <div class="round-step" id="step-rebuttal_1">Rebuttal I</div>
+        <div class="round-step" id="step-rebuttal_2">Rebuttal II</div>
+        <div class="round-step" id="step-closing">Closing</div>
+        <div class="round-step" id="step-judging">Verdict</div>
+      </div>
+
+      <div class="debate-feed" id="debate-feed"></div>
+
+      <div id="verdict-panel" class="verdict-panel hidden"></div>
+
+      <button class="btn-secondary" onclick="resetArena()" id="reset-btn" style="display:none">🔁 New Debate</button>
+    </section>
+  </div>
+
+  <script>
+    let sessionId = null;
+
+    async function startDebate() {
+      const topic = document.getElementById('topic').value.trim();
+      if (!topic) { alert('Please enter a debate topic!'); return; }
+
+      const payload = {
+        topic,
+        for_name: document.getElementById('for-name').value,
+        for_background: document.getElementById('for-background').value,
+        for_style: document.getElementById('for-style').value,
+        against_name: document.getElementById('against-name').value,
+        against_background: document.getElementById('against-background').value,
+        against_style: document.getElementById('against-style').value,
+      };
+
+      const res = await fetch('/api/debate/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      sessionId = data.session_id;
+
+      document.getElementById('setup-panel').classList.add('hidden');
+      document.getElementById('debate-stage').classList.remove('hidden');
+      document.getElementById('motion-text').textContent = topic;
+      document.getElementById('score-for-name').textContent = payload.for_name + ' (FOR)';
+      document.getElementById('score-against-name').textContent = payload.against_name + ' (AGAINST)';
+
+      runDebate(sessionId, payload.for_name, payload.against_name);
+    }
+
+    async function runDebate(sid, forName, againstName) {
+      const feed = document.getElementById('debate-feed');
+      const evtSource = new EventSource(`/api/debate/${sid}/run`);
+      let currentCard = null;
+      let activeRound = null;
+
+      evtSource.addEventListener('turn_start', (e) => {
+        const d = JSON.parse(e.data);
+        const isFor = d.position === 'FOR';
+
+        if (d.round !== activeRound) {
+          activeRound = d.round;
+          const divider = document.createElement('div');
+          divider.className = 'round-divider';
+          divider.textContent = formatRound(d.round);
+          feed.appendChild(divider);
+          document.querySelectorAll('.round-step').forEach(s => s.classList.remove('active'));
+          const step = document.getElementById(`step-${d.round}`);
+          if (step) step.classList.add('active');
+        }
+
+        currentCard = document.createElement('div');
+        currentCard.className = `argument-card ${isFor ? 'for' : 'against'}`;
+        currentCard.innerHTML = `
+          <div class="arg-header">
+            <span class="debater-badge ${isFor ? 'badge-for' : 'badge-against'}">${d.debater} (${d.position})</span>
+          </div>
+          <div class="arg-body" id="arg-${d.turn}"></div>
+        `;
+        feed.appendChild(currentCard);
+        feed.scrollTop = feed.scrollHeight;
+      });
+
+      evtSource.addEventListener('text_chunk', (e) => {
+        const d = JSON.parse(e.data);
+        const argBodies = feed.querySelectorAll('.arg-body');
+        const last = argBodies[argBodies.length - 1];
+        if (last) {
+          last.textContent += d.chunk;
+          feed.scrollTop = feed.scrollHeight;
+        }
+      });
+
+      evtSource.addEventListener('judging_start', (e) => {
+        document.querySelectorAll('.round-step').forEach(s => s.classList.remove('active'));
+        document.getElementById('step-judging').classList.add('active');
+        const div = document.createElement('div');
+        div.className = 'judging-indicator';
+        div.innerHTML = '<span class="pulse">⚖️ The judge is deliberating...</span>';
+        feed.appendChild(div);
+        feed.scrollTop = feed.scrollHeight;
+      });
+
+      evtSource.addEventListener('verdict', (e) => {
+        const d = JSON.parse(e.data);
+        evtSource.close();
+
+        document.getElementById('score-for').textContent = d.for_score.toFixed(1);
+        document.getElementById('score-against').textContent = d.against_score.toFixed(1);
+
+        const isForWinner = d.winner === forName;
+        document.getElementById('for-score-card').classList.add(isForWinner ? 'winner' : 'loser');
+        document.getElementById('against-score-card').classList.add(isForWinner ? 'loser' : 'winner');
+
+        const vp = document.getElementById('verdict-panel');
+        vp.innerHTML = `
+          <div class="verdict-header">⚖️ VERDICT</div>
+          <div class="verdict-winner">🏆 ${d.winner} wins!</div>
+          <p class="verdict-reasoning">${d.reasoning}</p>
+          <div class="verdict-sections">
+            <div class="verdict-col">
+              <h4>${d.for_name} Strengths</h4>
+              <ul>${d.strengths_for.map(s => `<li>${s}</li>`).join('')}</ul>
+            </div>
+            <div class="verdict-col">
+              <h4>${d.against_name} Strengths</h4>
+              <ul>${d.strengths_against.map(s => `<li>${s}</li>`).join('')}</ul>
+            </div>
+          </div>
+          <div class="key-moments">
+            <h4>Key Moments</h4>
+            ${d.key_moments.map((m, i) => `<div class="moment"><span>${i+1}</span>${m}</div>`).join('')}
+          </div>
+        `;
+        vp.classList.remove('hidden');
+        document.getElementById('reset-btn').style.display = 'inline-flex';
+        document.getElementById('step-judging').classList.add('done');
+        feed.scrollTop = feed.scrollHeight;
+      });
+
+      evtSource.onerror = () => evtSource.close();
+    }
+
+    function formatRound(r) {
+      const map = { opening: '📣 Opening Statements', rebuttal_1: '⚔️ First Rebuttals', rebuttal_2: '🛡️ Second Rebuttals', closing: '🎯 Closing Statements' };
+      return map[r] || r;
+    }
+
+    function resetArena() {
+      document.getElementById('setup-panel').classList.remove('hidden');
+      document.getElementById('debate-stage').classList.add('hidden');
+      document.getElementById('debate-feed').innerHTML = '';
+      document.getElementById('verdict-panel').innerHTML = '';
+      document.getElementById('verdict-panel').classList.add('hidden');
+      document.getElementById('score-for').textContent = '—';
+      document.getElementById('score-against').textContent = '—';
+      document.getElementById('reset-btn').style.display = 'none';
+      document.querySelectorAll('.round-step').forEach(s => { s.classList.remove('active', 'done'); });
+      document.querySelectorAll('.score-card').forEach(s => { s.classList.remove('winner', 'loser'); });
+      sessionId = null;
+    }
+  </script>
+</body>
+</html>

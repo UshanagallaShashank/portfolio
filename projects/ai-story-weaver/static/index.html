@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Story Weaver</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="weaver">
+    <header>
+      <div class="logo">📖 AI Story Weaver</div>
+      <p class="tagline">Stateful AI narrative engine — your choices persist, characters remember, the world changes</p>
+    </header>
+
+    <!-- Start Screen -->
+    <section id="start-screen" class="card">
+      <h2>Begin Your Story</h2>
+      <div class="config-grid">
+        <div>
+          <label>Your Name</label>
+          <input id="protagonist" type="text" value="Kai" placeholder="Protagonist name" />
+        </div>
+        <div>
+          <label>Genre</label>
+          <select id="genre">
+            <option value="fantasy">⚔️ Fantasy</option>
+            <option value="scifi">🚀 Sci-Fi</option>
+            <option value="mystery">🔍 Mystery</option>
+            <option value="horror">👻 Horror</option>
+            <option value="adventure">🗺️ Adventure</option>
+            <option value="thriller">🔫 Thriller</option>
+          </select>
+        </div>
+        <div>
+          <label>Tone</label>
+          <select id="tone">
+            <option value="dark">🌑 Dark</option>
+            <option value="hopeful">🌅 Hopeful</option>
+            <option value="tense">⚡ Tense</option>
+            <option value="humorous">😄 Humorous</option>
+            <option value="whimsical">✨ Whimsical</option>
+          </select>
+        </div>
+        <div class="full">
+          <label>Custom Premise (optional)</label>
+          <input id="premise" type="text" placeholder="Leave blank for AI to generate a premise..." />
+        </div>
+      </div>
+      <button class="btn" onclick="startStory()">✨ Weave My Story</button>
+
+      <div id="saved-stories" style="margin-top:2rem;display:none">
+        <h3>Continue a Story</h3>
+        <div id="story-list" class="story-list"></div>
+      </div>
+    </section>
+
+    <!-- Story Screen -->
+    <section id="story-screen" class="hidden">
+      <div class="story-header">
+        <div>
+          <div class="story-title" id="story-title"></div>
+          <div class="story-meta" id="story-meta"></div>
+        </div>
+        <button class="btn-sm" onclick="showStart()">← New Story</button>
+      </div>
+
+      <!-- World State Bar -->
+      <div class="world-bar" id="world-bar" style="display:none">
+        <div class="wb-item"><span class="wb-label">Reputation</span><span id="wb-rep">Unknown</span></div>
+        <div class="wb-item"><span class="wb-label">Threats</span><span id="wb-threats">None</span></div>
+        <div class="wb-item"><span class="wb-label">Items</span><span id="wb-items">None</span></div>
+        <div class="wb-item"><span class="wb-label">Chapter</span><span id="wb-chapter">—</span></div>
+      </div>
+
+      <!-- Premise / Story Intro -->
+      <div id="story-intro" class="story-intro hidden"></div>
+
+      <!-- Chapter Display -->
+      <div id="chapter-display" class="hidden">
+        <div class="chapter-header">
+          <span class="chapter-num" id="chapter-num"></span>
+          <span class="chapter-title" id="chapter-title"></span>
+        </div>
+        <div class="narrative" id="narrative"></div>
+
+        <div id="choices-section" class="choices-section">
+          <div class="choices-label">What do you do?</div>
+          <div id="choices" class="choices"></div>
+        </div>
+
+        <div id="choice-result" class="choice-result hidden"></div>
+      </div>
+
+      <div id="loading" class="loading hidden">
+        <div class="spinner"></div>
+        <div id="loading-text">Weaving your story...</div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    let currentStoryId = null;
+    let currentChapterData = null;
+
+    async function startStory() {
+      const payload = {
+        genre: document.getElementById('genre').value,
+        tone: document.getElementById('tone').value,
+        protagonist_name: document.getElementById('protagonist').value || 'Kai',
+        premise: document.getElementById('premise').value,
+      };
+      showLoading('Generating your world...');
+      const res = await fetch('/api/stories', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+      const data = await res.json();
+      currentStoryId = data.story_id;
+
+      document.getElementById('start-screen').classList.add('hidden');
+      document.getElementById('story-screen').classList.remove('hidden');
+      document.getElementById('story-title').textContent = data.title;
+      document.getElementById('story-meta').textContent = payload.genre + ' · ' + payload.tone;
+
+      const intro = document.getElementById('story-intro');
+      intro.innerHTML = `
+        <div class="premise-block"><strong>Premise:</strong> ${data.premise}</div>
+        <div class="setting-block"><strong>Setting:</strong> ${data.setting}</div>
+        <div class="chars-block"><strong>Characters:</strong><br>
+          ${data.characters.map(c => `<span class="char-chip"><b>${c.name}</b> — ${c.role}: ${c.personality}</span>`).join('')}
+        </div>
+        <button class="btn" onclick="loadChapter()" style="margin-top:1.5rem">Begin Chapter 1 →</button>
+      `;
+      intro.classList.remove('hidden');
+      hideLoading();
+    }
+
+    async function loadChapter() {
+      showLoading('Writing chapter...');
+      document.getElementById('story-intro').classList.add('hidden');
+      document.getElementById('choice-result').classList.add('hidden');
+
+      const res = await fetch(`/api/stories/${currentStoryId}/chapter`, { method: 'POST' });
+      const data = await res.json();
+      currentChapterData = data;
+
+      document.getElementById('chapter-num').textContent = `Chapter ${data.chapter_number}`;
+      document.getElementById('chapter-title').textContent = data.title;
+      document.getElementById('narrative').textContent = data.narrative;
+
+      // Update world bar
+      document.getElementById('world-bar').style.display = 'flex';
+      document.getElementById('wb-rep').textContent = data.world.player_reputation || 'Unknown';
+      document.getElementById('wb-threats').textContent = data.world.active_threats.slice(0,2).join(', ') || 'None';
+      document.getElementById('wb-items').textContent = data.world.special_items.slice(0,2).join(', ') || 'None';
+      document.getElementById('wb-chapter').textContent = `${data.chapter_number}/8`;
+
+      const choicesEl = document.getElementById('choices');
+      choicesEl.innerHTML = '';
+      data.choices.forEach(c => {
+        const btn = document.createElement('button');
+        btn.className = 'choice-btn';
+        btn.innerHTML = `<span class="choice-key">${c.id.toUpperCase()}</span><span class="choice-text">${c.text}<br><small class="hint">${c.hint}</small></span>`;
+        btn.onclick = () => makeChoice(c.id, c.text);
+        choicesEl.appendChild(btn);
+      });
+
+      document.getElementById('chapter-display').classList.remove('hidden');
+      document.getElementById('choices-section').classList.remove('hidden');
+      hideLoading();
+    }
+
+    async function makeChoice(choiceId, choiceText) {
+      document.getElementById('choices-section').classList.add('hidden');
+      showLoading('Applying your choice...');
+
+      const res = await fetch(`/api/stories/${currentStoryId}/choose`, {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ choice_id: choiceId })
+      });
+      const data = await res.json();
+      hideLoading();
+
+      const resultEl = document.getElementById('choice-result');
+      resultEl.innerHTML = `
+        <div class="you-chose">You chose: <em>${choiceText}</em></div>
+        <div class="consequence">${data.consequence}</div>
+        ${data.is_complete
+          ? '<div class="complete-msg">🎭 Your story is complete. The choices you made shaped this ending.</div>'
+          : `<button class="btn" onclick="loadChapter()">Continue to Chapter ${data.chapter + 1} →</button>`}
+      `;
+      resultEl.classList.remove('hidden');
+      window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+    }
+
+    function showLoading(text) {
+      document.getElementById('loading-text').textContent = text;
+      document.getElementById('loading').classList.remove('hidden');
+    }
+    function hideLoading() {
+      document.getElementById('loading').classList.add('hidden');
+    }
+    function showStart() {
+      document.getElementById('start-screen').classList.remove('hidden');
+      document.getElementById('story-screen').classList.add('hidden');
+      currentStoryId = null; currentChapterData = null;
+    }
+
+    // Load saved stories on start
+    async function loadSavedStories() {
+      const res = await fetch('/api/stories');
+      const stories = await res.json();
+      if (stories.length > 0) {
+        document.getElementById('saved-stories').style.display = 'block';
+        const list = document.getElementById('story-list');
+        list.innerHTML = stories.slice(0, 5).map(s => `
+          <div class="story-chip" onclick="continueStory('${s.id}')">
+            <strong>${s.title}</strong>
+            <span>${s.genre} · Ch ${s.chapter} ${s.is_complete ? '✓' : ''}</span>
+          </div>
+        `).join('');
+      }
+    }
+
+    async function continueStory(storyId) {
+      currentStoryId = storyId;
+      document.getElementById('start-screen').classList.add('hidden');
+      document.getElementById('story-screen').classList.remove('hidden');
+      const res = await fetch(`/api/stories/${storyId}`);
+      const state = await res.json();
+      document.getElementById('story-title').textContent = state.title;
+      document.getElementById('story-meta').textContent = state.genre + ' · ' + state.tone;
+      loadChapter();
+    }
+
+    loadSavedStories();
+  </script>
+</body>
+</html>
